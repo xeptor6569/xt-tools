@@ -12,6 +12,8 @@ export interface ListOptions {
   trim?: boolean;
   removeEmpty?: boolean;
   dedupe?: boolean;
+  /** Strip URL-encoded spaces (`%20`) from every item. */
+  removeEncodedSpaces?: boolean;
   sort?: Sort;
   caseMode?: Case;
   prefix?: string;
@@ -27,8 +29,18 @@ export interface ListOptions {
   random?: (n: number) => Uint8Array;
 }
 
+export interface PasteData {
+  plain?: string;
+  uriList?: string;
+  html?: string;
+}
+
 const MAX_INPUT = 5_000_000;
 const URL_START = /https?:\/\//gi;
+const HTTP_URL = /^https?:\/\//i;
+const URL_EDGE_NOISE = /[\s\u200b-\u200d\u2060\ufeff\ufffc]/;
+const HTML_ANCHOR_TAG = /<a\b[^<>]*>/gi;
+const HTML_HREF_ATTR = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
 const SPLIT: Record<Delimiter, RegExp> = {
   newline: /\r?\n/,
   comma: /,/,
@@ -77,6 +89,86 @@ export function splitOnUrls(text: string): string[] {
 
 function schemeCount(text: string): number {
   return text.match(URL_START)?.length ?? 0;
+}
+
+/** Parses an RFC 2483 `text/uri-list` payload, skipping blank and `#` comment lines. */
+export function parseUriList(uriList: string): string[] {
+  return uriList
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'));
+}
+
+/** Extracts `http://` and `https://` `href` targets from HTML anchor tags. */
+export function extractHtmlLinks(html: string): string[] {
+  const urls: string[] = [];
+  for (const tag of html.matchAll(HTML_ANCHOR_TAG)) {
+    const hrefMatch = HTML_HREF_ATTR.exec(tag[0]);
+    if (!hrefMatch) continue;
+    const raw = (hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? '').trim().replaceAll('&amp;', '&');
+    if (HTTP_URL.test(raw)) urls.push(raw);
+  }
+  return urls;
+}
+
+/**
+ * Resolves pasted clipboard payloads when native plain-text paste drops links.
+ * On iOS (for example Chrome's Select Tabs -> Share -> Copy), copying multiple
+ * links writes one UIPasteboard item per URL; WebKit's native textarea paste
+ * and `text/plain` only expose the first item, while `text/uri-list` has all of them.
+ * Returns `null` when native paste should proceed unchanged.
+ */
+export function resolvePastedList(data: PasteData): string | null {
+  const plain = data.plain ?? '';
+  const plainLines = plain
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  const plainSchemes = schemeCount(plain);
+
+  const uris = parseUriList(data.uriList ?? '');
+  if (uris.length > 0) {
+    if (plainLines.length === 0) return uris.join('\n');
+    if (uris.length > 1 && plainLines.length < uris.length && plainSchemes < uris.length) {
+      return uris.join('\n');
+    }
+  }
+
+  const htmlLinks = extractHtmlLinks(data.html ?? '');
+  if (htmlLinks.length > 0) {
+    if (plainLines.length === 0) return htmlLinks.join('\n');
+    if (
+      htmlLinks.length > 1 &&
+      plainLines.length === 1 &&
+      HTTP_URL.test(plainLines[0]!) &&
+      plainSchemes < htmlLinks.length
+    ) {
+      return htmlLinks.join('\n');
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Trims spaces and trailing URL-encoded spaces (`%20`) or zero-width paste
+ * artifacts from `http://` / `https://` links; non-URL items use normal `trim()`.
+ */
+function trimUrlEdges(s: string): string {
+  let start = 0;
+  while (start < s.length && URL_EDGE_NOISE.test(s[start]!)) start += 1;
+  if (!HTTP_URL.test(s.slice(start, start + 8))) return s.trim();
+  let end = s.length;
+  while (end > start) {
+    if (URL_EDGE_NOISE.test(s[end - 1]!)) {
+      end -= 1;
+    } else if (end - start >= 3 && s[end - 3] === '%' && s[end - 2] === '2' && s[end - 1] === '0') {
+      end -= 3;
+    } else {
+      break;
+    }
+  }
+  return s.slice(start, end);
 }
 
 function shuffle<T>(items: T[], random: (n: number) => Uint8Array): T[] {
@@ -167,17 +259,25 @@ export function listConverter(input: string, o: ListOptions = {}): { text: strin
   if (input === '') return { text: '', count: 0 };
   const truncate = o.truncate === undefined ? undefined : checkTruncate(o.truncate);
   const trim = o.trim ?? true;
+  const splitMode = o.split ?? 'auto';
+  const cleanUrlEdges = trim && (splitMode === 'auto' || splitMode === 'url');
   let items: string[];
   if (o.transpose) {
-    items = transposeItems(input, columnDelimiter(input, o.split ?? 'auto'), trim);
+    items = transposeItems(input, columnDelimiter(input, splitMode), trim);
   } else {
-    const split = o.split && o.split !== 'auto' ? o.split : detectSplit(input);
+    const split = splitMode !== 'auto' ? splitMode : detectSplit(input);
     items = split === 'url' ? splitOnUrls(input) : input.split(SPLIT[split]);
     // Detect also repairs a list whose separator was deleted, after the normal split.
-    if (!o.split || o.split === 'auto') {
+    if (splitMode === 'auto') {
       items = items.flatMap((item) => (schemeCount(item) >= 2 ? splitOnUrls(item) : [item]));
     }
-    if (trim) items = items.map((s) => s.trim());
+    if (trim) items = items.map((s) => (cleanUrlEdges ? trimUrlEdges(s) : s.trim()));
+  }
+  if (o.removeEncodedSpaces) {
+    items = items.map((s) => {
+      const stripped = s.replaceAll('%20', '');
+      return trim ? stripped.trim() : stripped;
+    });
   }
   if (o.removeEmpty ?? true) items = items.filter((s) => s !== '');
   if (o.caseMode === 'lower') items = items.map((s) => s.toLocaleLowerCase());

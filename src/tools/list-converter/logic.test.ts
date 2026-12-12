@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { expectRobust } from '../../../tests/helpers/expect-robust.ts';
-import { detectSplit, listConverter, splitOnUrls } from './logic.ts';
+import { detectSplit, extractHtmlLinks, listConverter, parseUriList, resolvePastedList, splitOnUrls } from './logic.ts';
 
 const run = (input: string, o: Parameters<typeof listConverter>[1] = {}) => listConverter(input, o).text;
 
@@ -64,6 +64,111 @@ describe('listConverter', () => {
     expect(run('see https://example.com/ahttps://example.com/b', { split: 'url', join: 'newline' })).toBe(
       'see\nhttps://example.com/a\nhttps://example.com/b',
     );
+  });
+
+  it('strips trailing %20 and invisible paste artifacts on links in Detect and Web links modes', () => {
+    expect(run('https://example.com/a%20https://example.com/b', { join: 'newline' })).toBe(
+      'https://example.com/a\nhttps://example.com/b',
+    );
+    expect(run('https://example.com/a%20%20https://example.com/b%20', { split: 'url', join: 'newline' })).toBe(
+      'https://example.com/a\nhttps://example.com/b',
+    );
+    expect(run('https://example.com/a%20\nhttps://example.com/b%20', { join: 'newline' })).toBe(
+      'https://example.com/a\nhttps://example.com/b',
+    );
+    expect(run('https://example.com/my%20page%20https://example.com/next', { join: 'newline' })).toBe(
+      'https://example.com/my%20page\nhttps://example.com/next',
+    );
+    expect(run('\u200bhttps://example.com/a\ufffc\nhttps://example.com/b\u200b', { join: 'newline' })).toBe(
+      'https://example.com/a\nhttps://example.com/b',
+    );
+    expect(run('https://example.com/a%20', { split: 'auto', trim: false })).toBe('https://example.com/a%20');
+    expect(run('foo%20\nbar%20', { join: 'newline' })).toBe('foo%20\nbar%20');
+  });
+
+  it('removes all %20 when removeEncodedSpaces is enabled', () => {
+    expect(
+      run('https://example.com/my%20page\nhttps://example.com/a%20b%20', {
+        removeEncodedSpaces: true,
+        join: 'newline',
+      }),
+    ).toBe('https://example.com/mypage\nhttps://example.com/ab');
+    expect(
+      run('https://example.com/a%20https://example.com/b', {
+        split: 'url',
+        trim: false,
+        removeEncodedSpaces: true,
+        join: 'newline',
+      }),
+    ).toBe('https://example.com/a\nhttps://example.com/b');
+    expect(
+      run('https://example.com/a\nhttps://example.com/a%20\n%20', {
+        split: 'newline',
+        dedupe: true,
+        removeEncodedSpaces: true,
+        join: 'newline',
+      }),
+    ).toBe('https://example.com/a');
+    expect(run('a%201,b%202\nc%203,d%204', { transpose: true, split: 'comma', removeEncodedSpaces: true })).toBe(
+      'a1,c3\nb2,d4',
+    );
+  });
+
+  it('resolves multi-link clipboard payloads from text/uri-list and text/html', () => {
+    expect(parseUriList('# comment\r\nhttps://example.com/a\r\n\r\nhttps://example.com/b\r\n')).toEqual([
+      'https://example.com/a',
+      'https://example.com/b',
+    ]);
+    // iPhone Chrome Select Tabs -> Share -> Copy: text/plain only has item 0, text/uri-list has all links.
+    expect(
+      resolvePastedList({
+        plain: 'https://example.com/a',
+        uriList: 'https://example.com/a\r\nhttps://example.com/b\r\nhttps://example.com/c',
+      }),
+    ).toBe('https://example.com/a\nhttps://example.com/b\nhttps://example.com/c');
+    // iOS Share -> Copy with no text/plain at all.
+    expect(resolvePastedList({ plain: '', uriList: 'https://example.com/a' })).toBe('https://example.com/a');
+    // Normal multi-line paste where text/plain already has every link: let native paste run.
+    expect(
+      resolvePastedList({
+        plain: 'https://example.com/a\nhttps://example.com/b',
+        uriList: 'https://example.com/a\r\nhttps://example.com/b',
+      }),
+    ).toBeNull();
+    expect(
+      resolvePastedList({
+        plain: 'https://example.com/a https://example.com/b',
+        uriList: 'https://example.com/a\r\nhttps://example.com/b',
+      }),
+    ).toBeNull();
+    // Desktop file copy: keep filenames from text/plain.
+    expect(
+      resolvePastedList({
+        plain: 'a.txt\nb.txt',
+        uriList: 'file:///a.txt\r\nfile:///b.txt',
+      }),
+    ).toBeNull();
+    // Single link with text label: keep native paste.
+    expect(resolvePastedList({ plain: 'Example', uriList: 'https://example.com' })).toBeNull();
+    // HTML fallback when text/plain is empty or truncated to one link.
+    expect(
+      extractHtmlLinks(
+        '<a href="https://example.com/a?x=1&amp;y=2">A</a> <a href=\'http://example.com/b\'>B</a> <a href="mailto:test@example.com">Mail</a>',
+      ),
+    ).toEqual(['https://example.com/a?x=1&y=2', 'http://example.com/b']);
+    expect(
+      resolvePastedList({
+        plain: 'https://example.com/a',
+        html: '<a href="https://example.com/a">A</a><a href="https://example.com/b">B</a>',
+      }),
+    ).toBe('https://example.com/a\nhttps://example.com/b');
+    // Rich text paragraph containing links: keep native plain-text paste.
+    expect(
+      resolvePastedList({
+        plain: 'See A and B',
+        html: '<p>See <a href="https://example.com/a">A</a> and <a href="https://example.com/b">B</a></p>',
+      }),
+    ).toBeNull();
   });
 
   it('truncates each item to a number of characters', () => {
