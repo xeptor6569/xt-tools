@@ -1,10 +1,19 @@
+import type { TargetedClipboardEvent } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import Input from '../../components/ui/Input.tsx';
 import Select from '../../components/ui/Select.tsx';
 import Toggle from '../../components/ui/Toggle.tsx';
 import TwoPane from '../../components/ui/TwoPane.tsx';
 import { runTool } from '../../lib/run-tool.ts';
-import { listConverter, parseTruncate, type Case, type Join, type Sort, type Split } from './logic.ts';
+import {
+  listConverter,
+  parseTruncate,
+  resolvePastedList,
+  type Case,
+  type Join,
+  type Sort,
+  type Split,
+} from './logic.ts';
 import meta from './meta.ts';
 
 const SPLITS = [
@@ -67,9 +76,31 @@ export default function ListConverterTool() {
   const [dedupe, setDedupe] = useState(false);
   const [trim, setTrim] = useState(true);
   const [removeEmpty, setRemoveEmpty] = useState(true);
+  const [removeEncodedSpaces, setRemoveEncodedSpaces] = useState(false);
   const [truncateText, setTruncateText] = useState('');
   const [transpose, setTranspose] = useState(false);
   const [seed, setSeed] = useState(0);
+
+  const handleInputPaste = (e: TargetedClipboardEvent<HTMLTextAreaElement>) => {
+    const data = e.clipboardData;
+    if (!data) return;
+    const resolved = resolvePastedList({
+      plain: data.getData('text/plain'),
+      uriList: data.getData('text/uri-list'),
+      html: data.getData('text/html'),
+    });
+    if (resolved === null) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const start = el.selectionStart ?? input.length;
+    const end = el.selectionEnd ?? input.length;
+    const next = `${input.slice(0, start)}${resolved}${input.slice(end)}`;
+    const caret = start + resolved.length;
+    setInput(next);
+    requestAnimationFrame(() => {
+      if (document.activeElement === el) el.setSelectionRange(caret, caret);
+    });
+  };
 
   const w = WRAPS.find((x) => x.value === wrap) ?? WRAPS[0]!;
   const result = useMemo(
@@ -83,6 +114,7 @@ export default function ListConverterTool() {
           dedupe,
           trim,
           removeEmpty,
+          removeEncodedSpaces,
           truncate: parseTruncate(truncateText),
           transpose,
           random,
@@ -102,6 +134,7 @@ export default function ListConverterTool() {
       dedupe,
       trim,
       removeEmpty,
+      removeEncodedSpaces,
       truncateText,
       transpose,
       wrap,
@@ -155,6 +188,7 @@ export default function ListConverterTool() {
         inputLabel="List"
         input={input}
         onInput={setInput}
+        onInputPaste={handleInputPaste}
         outputLabel={`Result (${result.output?.count ?? 0} items)`}
         output={result.output?.text ?? ''}
         error={result.error}
@@ -164,6 +198,12 @@ export default function ListConverterTool() {
         <Toggle label="Trim spaces" checked={trim} onChecked={setTrim} />
         <Toggle label="Remove empty items" checked={removeEmpty} onChecked={setRemoveEmpty} />
         <Toggle label="Remove duplicates" checked={dedupe} onChecked={setDedupe} />
+        <Toggle
+          label="Remove %20"
+          checked={removeEncodedSpaces}
+          onChecked={setRemoveEncodedSpaces}
+          hint="Strip URL-encoded spaces (%20) from every item."
+        />
         <Toggle
           label="Transpose columns"
           checked={transpose}

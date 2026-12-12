@@ -1,4 +1,4 @@
-import type { ComponentChildren } from 'preact';
+import type { ClipboardEventHandler, ComponentChildren } from 'preact';
 import type { ToolExample } from '../../tools/types.ts';
 import CopyButton from './CopyButton.tsx';
 import ErrorMessage from './ErrorMessage.tsx';
@@ -9,6 +9,7 @@ interface Props {
   inputLabel: string;
   input: string;
   onInput: (value: string) => void;
+  onInputPaste?: ClipboardEventHandler<HTMLTextAreaElement>;
   inputPlaceholder?: string;
   outputLabel: string;
   output: string;
@@ -27,6 +28,7 @@ export default function TwoPane(props: Props) {
     inputLabel,
     input,
     onInput,
+    onInputPaste,
     inputPlaceholder,
     outputLabel,
     output,
@@ -46,6 +48,7 @@ export default function TwoPane(props: Props) {
             value={input}
             onValue={onInput}
             data-xt="input"
+            {...(onInputPaste ? { onPaste: onInputPaste } : {})}
             {...(inputPlaceholder ? { placeholder: inputPlaceholder } : {})}
           />
           <ExampleButton examples={examples} onPick={onInput} />
