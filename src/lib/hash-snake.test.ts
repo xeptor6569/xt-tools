@@ -155,11 +155,11 @@ describe('hash snake', () => {
     expect(full.snake).toHaveLength(4);
   });
 
-  it('hashes the eaten bytes and shows the first 8 as the score', async () => {
-    const empty = await fingerprint([]);
+  it('hashes the eaten bytes and shows the first 8 as the score', () => {
+    const empty = fingerprint([]);
     expect(empty).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
     expect(shortFingerprint(empty)).toBe('e3b0c44298fc1c14');
-    const one = await fingerprint([0x00]);
+    const one = fingerprint([0x00]);
     expect(one).toHaveLength(64);
     expect(one).not.toBe(empty);
   });
