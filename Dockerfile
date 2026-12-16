@@ -39,7 +39,7 @@ ARG VERSION=dev
 ARG XT_VALIDATE_STRICT=1
 ENV BASE_PATH=${BASE_PATH} SITE_URL=${SITE_URL} VERSION=${VERSION}
 COPY . .
-RUN npm run validate-tools $( [ "$XT_VALIDATE_STRICT" = "1" ] && echo --strict ) \
+RUN npm run validate-tools -- $( [ "$XT_VALIDATE_STRICT" = "1" ] && echo --strict ) \
  && npm run check-licenses \
  && npm test \
  && npm run build \
