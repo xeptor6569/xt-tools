@@ -1,4 +1,5 @@
 // Pure rules for the 404 hash snake. The page draws it; nothing here touches the DOM or storage.
+import { sha256 } from '@noble/hashes/sha2.js';
 
 export const SNAKE_COLUMNS = 12;
 export const SNAKE_ROWS = 12;
@@ -138,9 +139,8 @@ export function hexByte(byte: number): string {
 }
 
 /** SHA-256 of the eaten bytes, as lowercase hex. An empty run hashes no bytes. */
-export async function fingerprint(bytes: readonly number[]): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', Uint8Array.from(bytes));
-  return [...new Uint8Array(digest)].map((byte) => hexByte(byte)).join('');
+export function fingerprint(bytes: readonly number[]): string {
+  return [...sha256(Uint8Array.from(bytes))].map((byte) => hexByte(byte)).join('');
 }
 
 /** First 8 bytes of a hex digest, the score shown on the board. */

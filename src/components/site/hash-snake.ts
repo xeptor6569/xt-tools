@@ -114,7 +114,6 @@ export function mountHashSnake(root: Element): void {
 
   let run = createRun(randomBytes);
   let timer = 0;
-  let generation = 0;
   let copying = false;
 
   const paint = () => {
@@ -141,8 +140,7 @@ export function mountHashSnake(root: Element): void {
       : '0 bytes';
   };
 
-  const finish = (hash: string, seen: number) => {
-    if (seen !== generation) return;
+  const finish = (hash: string) => {
     window.clearInterval(timer);
     const count = run.eaten.length;
     const ending = run.won ? 'The board is full' : 'Crashed';
@@ -156,11 +154,10 @@ export function mountHashSnake(root: Element): void {
 
   const tick = () => {
     if (run.over) return;
-    const seen = generation;
     const before = run.eaten.length;
     run = step(run, randomBytes);
     if (run.over) {
-      void fingerprint(run.eaten).then((hash) => finish(hash, seen));
+      finish(fingerprint(run.eaten));
       return;
     }
     if (run.eaten.length !== before)
@@ -169,7 +166,6 @@ export function mountHashSnake(root: Element): void {
   };
 
   const start = (next: SnakeRun) => {
-    generation += 1;
     window.clearInterval(timer);
     run = next;
     result.hidden = true;
